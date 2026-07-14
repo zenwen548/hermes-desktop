@@ -237,6 +237,7 @@ function Kanban({ profile, visible }: KanbanProps): React.JSX.Element {
   const [detail, setDetail] = useState<KanbanTaskDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [remoteUnsupported, setRemoteUnsupported] = useState(false);
+  const [awosMirror, setAwosMirror] = useState(false);
   const [profileOptions, setProfileOptions] = useState<string[]>([]);
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<string | null>(null);
@@ -316,6 +317,9 @@ function Kanban({ profile, visible }: KanbanProps): React.JSX.Element {
         const hqOk = hqRes.success;
         const hqTasks = hqOk ? hqRes.data || [] : [];
         setHqAvailable(hqOk);
+        setAwosMirror(
+          Boolean((boardsRes as { readOnlyMirror?: boolean }).readOnlyMirror),
+        );
         setRemoteUnsupported(false);
         setBoards(boardsRes.data || []);
 
@@ -764,10 +768,14 @@ function Kanban({ profile, visible }: KanbanProps): React.JSX.Element {
               }`}
               onClick={() => handleBoardSwitch(HQ_BOARD_SLUG)}
               disabled={actionBusy === "board-switch"}
-              title={t("kanban.hqBoardTooltip")}
+              title={
+                awosMirror
+                  ? "Live read-only view of the AWOS Hermes board"
+                  : t("kanban.hqBoardTooltip")
+              }
             >
               {isHqActive && <span className="kanban-board-dot" />}
-              <span>HQ (Claw3D)</span>
+              <span>{awosMirror ? "AWOS Mirror" : "HQ (Claw3D)"}</span>
               <span className="kanban-board-count">
                 {isHqActive ? tasks.length : ""}
               </span>
@@ -801,8 +809,18 @@ function Kanban({ profile, visible }: KanbanProps): React.JSX.Element {
 
       {isHqActive && (
         <div className="kanban-hq-banner">
-          Read-only mirror of Claw3D&apos;s headquarters board. Edits made here
-          would not sync — use the Office screen to manage HQ tasks.
+          {awosMirror ? (
+            <>
+              Live read-only mirror of the stable AWOS Hermes board. It
+              refreshes automatically; make changes through the authorized
+              Hermes or AWOS workflow.
+            </>
+          ) : (
+            <>
+              Read-only mirror of Claw3D&apos;s headquarters board. Edits made
+              here would not sync — use the Office screen to manage HQ tasks.
+            </>
+          )}
         </div>
       )}
 

@@ -1,5 +1,6 @@
 import { execFile, ExecFileOptions } from "child_process";
-import { join } from "path";
+import { DatabaseSync } from "node:sqlite";
+import { isAbsolute, join } from "path";
 import {
   HERMES_HOME,
   HERMES_PYTHON,
@@ -95,9 +96,45 @@ export interface KanbanResult<T = unknown> {
    * being mislabelled as a mode problem (issue #319).
    */
   unsupportedMode?: boolean;
+  readOnlyMirror?: boolean;
 }
 
 const KANBAN_TIMEOUT_MS = 20000;
+
+function awosKanbanMirrorPath(): string | null {
+  const value = process.env.AWOS_KANBAN_MIRROR_DB?.trim();
+  return value && isAbsolute(value) ? value : null;
+}
+
+export function readAwosKanbanMirror(dbPath: string): KanbanTask[] {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const rows = db
+      .prepare(
+        `
+      SELECT id, title, body, assignee, status, priority, tenant,
+             workspace_kind, workspace_path, created_by, created_at,
+             started_at, completed_at, result, skills, max_retries
+      FROM tasks
+      ORDER BY created_at DESC
+    `,
+      )
+      .all() as Array<Omit<KanbanTask, "skills"> & { skills: string | null }>;
+    return rows.map((row) => {
+      let skills: string[] = [];
+      try {
+        const parsed = JSON.parse(row.skills || "[]");
+        if (Array.isArray(parsed))
+          skills = parsed.filter((item) => typeof item === "string");
+      } catch {
+        // Malformed optional skill metadata must not hide the board.
+      }
+      return { ...row, priority: row.priority ?? 0, skills };
+    });
+  } finally {
+    db.close();
+  }
+}
 
 interface RunOpts {
   profile?: string;
@@ -175,7 +212,19 @@ export async function listBoards(
   includeArchived = false,
   profile?: string,
 ): Promise<KanbanResult<KanbanBoard[]>> {
-  if (isRemoteOnlyMode()) return unsupportedInRemote();
+  if (isRemoteOnlyMode()) {
+    const mirrorPath = awosKanbanMirrorPath();
+    if (!mirrorPath) return unsupportedInRemote();
+    try {
+      readAwosKanbanMirror(mirrorPath);
+      return { success: true, data: [], readOnlyMirror: true };
+    } catch (err) {
+      return {
+        success: false,
+        error: `AWOS Kanban mirror failed: ${(err as Error).message}`,
+      };
+    }
+  }
   const args = ["boards", "list", "--json"];
   if (includeArchived) args.push("--all");
   const res = await runKanban(args, { profile, parseJson: true });
@@ -425,6 +474,21 @@ export async function commentTask(
 // equivalent local store for the Claw3D HQ list.
 export async function listClaw3dHqTasks(): Promise<KanbanResult<KanbanTask[]>> {
   const conn = getConnectionConfig();
+  const mirrorPath = awosKanbanMirrorPath();
+  if (conn.mode === "remote" && mirrorPath) {
+    try {
+      return {
+        success: true,
+        data: readAwosKanbanMirror(mirrorPath),
+        readOnlyMirror: true,
+      };
+    } catch (err) {
+      return {
+        success: false,
+        error: `AWOS Kanban mirror failed: ${(err as Error).message}`,
+      };
+    }
+  }
   if (conn.mode !== "ssh" || !conn.ssh) {
     return {
       success: false,
